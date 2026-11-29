@@ -133,8 +133,12 @@ export default function Page() {
     async function refresh() {
       if (!session || fetching || controller.signal.aborted || document.hidden) return;
       fetching = true;
+      const poll = new AbortController();
+      const cancel = () => poll.abort();
+      const timeout = window.setTimeout(cancel, 8000);
+      controller.signal.addEventListener("abort", cancel, { once: true });
       try {
-        const result = await request({ action: "sync", id: session.id, token: session.token }, controller.signal);
+        const result = await request({ action: "sync", id: session.id, token: session.token }, poll.signal);
         if (!controller.signal.aborted && result.room) {
           setOnline(true);
           accept(result.room);
@@ -144,6 +148,8 @@ export default function Page() {
         if (cause instanceof CinemaError && [403, 404].includes(cause.status)) leave(session.id, cause.message);
         else setOnline(false);
       } finally {
+        window.clearTimeout(timeout);
+        controller.signal.removeEventListener("abort", cancel);
         fetching = false;
       }
     }
@@ -209,7 +215,7 @@ export default function Page() {
 
   function command(next: PlaybackCommand, playLocally = false) {
     if (!session || !room || !isHost || !online || mutating.current) return;
-    if (playLocally) player.current?.play();
+    if (playLocally) player.current?.play(true);
     void run(async () => {
       const result = await request({ action: "control", id: session.id, token: session.token, version: room.version, command: next });
       if (result.room) accept(result.room);
@@ -225,7 +231,7 @@ export default function Page() {
   }
 
   function togglePlayback() {
-    const at = player.current?.position() ?? current;
+    const at = playing ? (player.current?.position() ?? current) : current;
     const position = !playing && duration > 0 && at >= duration - 0.25 ? 0 : at;
     command({ type: playing ? "pause" : "play", position }, !playing);
   }
